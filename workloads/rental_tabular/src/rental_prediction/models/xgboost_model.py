@@ -171,6 +171,8 @@ class XGBoostModel(BaseModel):
             rmse, _ = self.evaluate(X_val, y_val)
             return rmse
 
+        import optuna
+
         study = optuna.create_study(direction="minimize")
         study.optimize(objective, n_trials=n_trials)
         self.best_params = study.best_params

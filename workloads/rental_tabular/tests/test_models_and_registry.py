@@ -78,3 +78,18 @@ def test_model_registry_raises_when_missing(tmp_path):
     registry = ModelRegistry(registry_path=tmp_path)
     with pytest.raises(FileNotFoundError):
         registry.load_model("nonexistent")
+
+
+@pytest.mark.parametrize("model_cls", [XGBoostModel, LightGBMModel])
+def test_models_optimize_runs_with_lazy_optuna_import(
+    model_cls, synthetic_regression_data
+):
+    X_train, y_train, X_val, y_val = synthetic_regression_data
+    model = model_cls()
+
+    best_params = model.optimize(X_train, y_train, X_val, y_val, n_trials=1)
+
+    assert isinstance(best_params, dict)
+    assert "n_estimators" in best_params
+    assert model.best_params == best_params
+    assert model.predict(X_val).shape == (len(X_val),)
