@@ -16,7 +16,7 @@ on:
   # Automatic deployment when model is promoted
   push:
     paths:
-      - 'registry/production_baseline.json'
+      - 'workloads/rental_tabular/registry/production_baseline.json'
     branches:
       - main
 
@@ -37,6 +37,7 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
+          # TODO (PR 2): Migrate from static JSON key to Workload Identity Federation (WIF)
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Set up Cloud SDK
@@ -61,7 +62,7 @@ jobs:
           IMAGE_TAG="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/ml-models/${{ env.IMAGE_NAME }}:${{ github.sha }}"
           IMAGE_LATEST="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/ml-models/${{ env.IMAGE_NAME }}:latest"
 
-          docker build -t "${IMAGE_TAG}" -t "${IMAGE_LATEST}" .
+          docker build -f workloads/rental_tabular/Dockerfile -t "${IMAGE_TAG}" -t "${IMAGE_LATEST}" .
 
           echo "IMAGE_TAG=${IMAGE_TAG}" >> $GITHUB_ENV
           echo "IMAGE_LATEST=${IMAGE_LATEST}" >> $GITHUB_ENV

@@ -26,8 +26,8 @@ on:
   # Trigger on data changes
   push:
     paths:
-      - 'data/**'
-      - 'src/rental_prediction/data/**'
+      - 'workloads/rental_tabular/data/**'
+      - 'workloads/rental_tabular/src/rental_prediction/data/**'
     branches:
       - main
       - develop
@@ -42,19 +42,17 @@ jobs:
           fetch-depth: 0  # Full history needed for git push
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
-        with:
-          version: "latest"
+        uses: astral-sh/setup-uv@v5
 
       - name: Set up Python
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --frozen --all-extras
 
       - name: Create directories
         run: |
-          mkdir -p mlruns registry artifacts
+          mkdir -p mlruns workloads/rental_tabular/registry artifacts
 
       - name: Train models
         id: train
@@ -63,17 +61,19 @@ jobs:
           N_TRIALS="${{ github.event.inputs.n_trials || '50' }}"
 
           echo "Training $MODEL_TYPE with $N_TRIALS trials..."
-          uv run python scripts/train_orchestrator.py \
+          uv run python workloads/rental_tabular/scripts/train_orchestrator.py \
             --model-type "$MODEL_TYPE" \
             --n-trials "$N_TRIALS" \
+            --data-path workloads/rental_tabular/data/rent_apartments.csv \
+            --registry-path workloads/rental_tabular/models \
             --output artifacts/training_report.json
 
       - name: Load baseline metrics
         id: baseline
         run: |
-          if [ -f "registry/production_baseline.json" ]; then
+          if [ -f "workloads/rental_tabular/registry/production_baseline.json" ]; then
             echo "baseline_exists=true" >> $GITHUB_OUTPUT
-            BASELINE_RMSE=$(jq -r '.test_rmse' registry/production_baseline.json)
+            BASELINE_RMSE=$(jq -r '.test_rmse' workloads/rental_tabular/registry/production_baseline.json)
             echo "baseline_rmse=$BASELINE_RMSE" >> $GITHUB_OUTPUT
             echo "📊 Current baseline RMSE: $BASELINE_RMSE"
           else
@@ -134,7 +134,7 @@ jobs:
           echo "🚀 Promoting model to production..."
 
           # Update production baseline
-          jq '.best_model' artifacts/training_report.json > registry/production_baseline.json
+          jq '.best_model' artifacts/training_report.json > workloads/rental_tabular/registry/production_baseline.json
 
           # Create promotion record
           cat > artifacts/promotion_record.json <<EOF
@@ -159,7 +159,7 @@ jobs:
           name: training-artifacts-${{ github.run_id }}
           path: |
             artifacts/
-            registry/
+            workloads/rental_tabular/registry/
             mlruns/
           retention-days: 90
 
@@ -198,7 +198,7 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
-          git add registry/production_baseline.json
+          git add workloads/rental_tabular/registry/production_baseline.json
 
           # Only commit if there are changes
           if git diff --staged --quiet; then
