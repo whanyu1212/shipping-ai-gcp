@@ -1,12 +1,44 @@
-name: CI - Test & Validate
+name: CI - Lint & Test
 
 on:
   push:
     branches: [main, develop]
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'libs/**'
+      - 'workloads/rental_tabular/**'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches: [main, develop]
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'libs/**'
+      - 'workloads/rental_tabular/**'
+      - '.github/workflows/ci.yml'
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install workspace dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Run Ruff lint
+        run: uv run ruff check libs workloads
+
+      - name: Run Ruff format check
+        run: uv run ruff format --check libs workloads
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -17,62 +49,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
-        with:
-          version: "latest"
+        uses: astral-sh/setup-uv@v5
 
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: uv sync
+      - name: Install workspace dependencies
+        run: uv sync --frozen --all-extras
 
-      - name: Run tests (if any exist)
-        run: |
-          # Check if tests directory exists and contains Python files
-          if [ -d "tests" ] && find tests -name "*.py" -type f | grep -q .; then
-            uv run pytest tests/ -v --tb=short || echo "⚠️  Some tests failed"
-          else
-            echo "No tests found, skipping..."
-          fi
+      - name: Run pytest suite
+        run: uv run pytest -v --cov=platform_common --cov=rental_prediction --cov-report=term-missing
 
-      - name: Validate data schema
+      - name: Verify lean serving-only install imports cleanly
         run: |
-          uv run python -c "
-          from rental_prediction.data import CSVLoader
-          print('🔍 Validating data schema...')
-          loader = CSVLoader('data/rent_apartments.csv', validate=True)
-          data = loader.load()
-          print(f'✅ Schema validation passed: {len(data)} records')
+          uv run --no-dev --package rental-prediction --extra serving python -c "
+          from rental_prediction.api.main import app
+          from platform_common.logging import configure_logging
+          print('✅ Serving-only import check passed:', app.title)
           "
-
-      - name: Test model training (smoke test)
-        run: |
-          uv run python -c "
-          from rental_prediction.data import CSVLoader
-          from rental_prediction.preprocessor.data_preprocessor import DataPreprocessor
-          from rental_prediction.models import XGBoostModel
-          from sklearn.model_selection import train_test_split
-
-          print('🔍 Running training smoke test...')
-          loader = CSVLoader('data/rent_apartments.csv', validate=True)
-          data = loader.load()
-
-          preprocessor = DataPreprocessor()
-          processed = preprocessor.process(data)
-
-          X = processed.drop(columns=['rent']).values[:100]  # Small subset for speed
-          y = processed['rent'].values[:100]
-          X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-
-          model = XGBoostModel(model_params={'n_estimators': 10, 'max_depth': 3})
-          model.train(X_train, y_train)
-          rmse, r2 = model.evaluate(X_test, y_test)
-
-          print(f'✅ Training smoke test passed: RMSE={rmse:.2f}, R²={r2:.3f}')
-          assert r2 > 0, f'Model R² should be positive, got {r2}'
-          "
-
-      - name: Test preprocessing pipeline
-        run: |
-          uv run python examples/preprocessing_demo.py <<< "1" || echo "⚠️  Preprocessing demo failed"

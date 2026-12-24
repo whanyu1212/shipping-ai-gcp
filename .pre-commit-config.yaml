@@ -1,38 +1,7 @@
 repos:
-  - repo: local
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.6
     hooks:
-      - id: black
-        name: black
-        entry: black
-        language: system
-        types:
-          - "python"
-        args:
-          - "--line-length=89"
-          - "--skip-string-normalization"
-      - id: isort
-        name: isort
-        entry: isort
-        language: system
-        types:
-          - "python"
-        args:
-          ["--profile", "black"]
-      - id: docformatter
-        name: docformatter
-        entry: docformatter
-        language: system
-        types:
-          - "python"
-        args:
-          - "--in-place"
-          - "--wrap-summaries=72"
-          - "--pre-summary-newline"
-      - id: flake8
-        name: flake8
-        entry: flake8
-        language: system
-        types:
-          - "python"
-        args:
-          - "--max-line-length=89"
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format

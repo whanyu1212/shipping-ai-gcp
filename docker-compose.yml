@@ -1,24 +1,21 @@
-version: '3.8'
-
 services:
-  api:
+  rental-api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: workloads/rental_tabular/Dockerfile
     image: rental-prediction-api:latest
     container_name: rental-prediction-api
     ports:
       - "8000:8000"
     volumes:
-      # Mount models directory for live updates
-      - ./models:/app/models:ro
-      # Optional: Mount for development (hot reload)
-      # - ./src:/app/src:ro
+      - ./workloads/rental_tabular/models:/app/models:ro
+      - ./workloads/rental_tabular/registry:/app/registry:ro
     environment:
       - PYTHONUNBUFFERED=1
       - LOG_LEVEL=INFO
+      - LOG_FORMAT=console
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -27,7 +24,6 @@ services:
     networks:
       - ml-network
 
-  # Optional: MLflow UI for experiment tracking
   mlflow:
     image: ghcr.io/mlflow/mlflow:latest
     container_name: mlflow-ui
