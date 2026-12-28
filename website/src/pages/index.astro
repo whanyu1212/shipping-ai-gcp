@@ -1,0 +1,31 @@
+---
+import { getCollection, getEntry, render } from 'astro:content';
+import DocsLayout from '../layouts/DocsLayout.astro';
+import { buildSidebar, getPrevNext } from '../lib/docs-nav';
+
+const base = import.meta.env.BASE_URL;
+const allDocs = await getCollection('docs');
+const sidebar = buildSidebar(allDocs, base);
+const entry = await getEntry('docs', 'index');
+
+if (!entry) {
+  throw new Error('Missing docs/index.md entry in docs content collection.');
+}
+
+const { Content, headings } = await render(entry);
+const { prev, next } = getPrevNext(sidebar, entry.id);
+const hasH1 = headings.some((h) => h.depth === 1);
+---
+
+<DocsLayout
+  title={entry.data.title}
+  description={entry.data.description}
+  currentId={entry.id}
+  sidebar={sidebar}
+  headings={headings}
+  prev={prev}
+  next={next}
+  hasH1={hasH1}
+>
+  <Content />
+</DocsLayout>

@@ -1,0 +1,207 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<dialog
+  id="search-dialog"
+  class="search-dialog"
+  closedby="any"
+  aria-labelledby="search-dialog-title"
+  data-base={base}
+>
+  <h2 id="search-dialog-title" class="sr-only">Search documentation</h2>
+  <div class="search-dialog-header">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="8"/>
+      <path d="m21 21-4.3-4.3"/>
+    </svg>
+    <input
+      id="search-input"
+      class="search-input"
+      type="search"
+      placeholder="Search docs, ADRs, runbooks..."
+      autocomplete="off"
+      spellcheck="false"
+      aria-label="Search documentation"
+    />
+    <button id="search-close" class="search-close-btn" type="button">Esc</button>
+  </div>
+  <div id="search-results" class="search-results" aria-live="polite">
+    <p class="search-status">Type to search across all documentation pages.</p>
+  </div>
+</dialog>
+
+<script>
+  interface PagefindResultData {
+    url: string;
+    excerpt: string;
+    meta?: { title?: string };
+  }
+
+  interface PagefindModule {
+    init?: () => Promise<void>;
+    search: (query: string) => Promise<{
+      results: Array<{ data: () => Promise<PagefindResultData> }>;
+    }>;
+  }
+
+  const dialog = document.getElementById('search-dialog') as HTMLDialogElement | null;
+  const trigger = document.getElementById('search-trigger');
+  const closeBtn = document.getElementById('search-close');
+  const input = document.getElementById('search-input') as HTMLInputElement | null;
+  const resultsEl = document.getElementById('search-results');
+
+  let pagefind: PagefindModule | null = null;
+  let loadPromise: Promise<PagefindModule | null> | null = null;
+  let debounceTimer: number | undefined;
+  let activeSearchId = 0;
+
+  async function ensurePagefind(): Promise<PagefindModule | null> {
+    if (pagefind) return pagefind;
+    if (!dialog) return null;
+    if (loadPromise) return loadPromise;
+
+    const base = dialog.dataset.base ?? '';
+    const scriptUrl = `${base}/pagefind/pagefind.js`;
+
+    loadPromise = (async () => {
+      try {
+        const mod = (await import(/* @vite-ignore */ scriptUrl)) as PagefindModule;
+        if (mod.init) {
+          await mod.init();
+        }
+        pagefind = mod;
+        return mod;
+      } catch {
+        loadPromise = null;
+        return null;
+      }
+    })();
+
+    return loadPromise;
+  }
+
+  function renderStatus(message: string) {
+    if (!resultsEl) return;
+    resultsEl.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'search-status';
+    p.textContent = message;
+    resultsEl.appendChild(p);
+  }
+
+  function renderResults(items: PagefindResultData[]) {
+    if (!resultsEl) return;
+    resultsEl.textContent = '';
+
+    if (items.length === 0) {
+      renderStatus('No matching documentation found.');
+      return;
+    }
+
+    const list = document.createElement('ul');
+    list.className = 'search-result-list';
+
+    for (const item of items) {
+      const li = document.createElement('li');
+      const link = document.createElement('a');
+      link.className = 'search-result-link';
+      link.href = item.url;
+
+      const title = document.createElement('span');
+      title.className = 'search-result-title';
+      title.textContent = item.meta?.title || item.url;
+
+      const excerpt = document.createElement('span');
+      excerpt.className = 'search-result-excerpt';
+      // Pagefind escapes source text and emits only <mark> tags in excerpts
+      excerpt.innerHTML = item.excerpt;
+
+      link.append(title, excerpt);
+      li.appendChild(link);
+      list.appendChild(li);
+    }
+
+    resultsEl.appendChild(list);
+  }
+
+  async function runSearch(query: string) {
+    const searchId = ++activeSearchId;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      renderStatus('Type to search across all documentation pages.');
+      return;
+    }
+
+    const pf = await ensurePagefind();
+    if (searchId !== activeSearchId) return;
+
+    if (!pf) {
+      renderStatus(
+        'Search index is generated on production build (pnpm run build && pnpm run preview).',
+      );
+      return;
+    }
+
+    try {
+      const response = await pf.search(trimmed);
+      if (searchId !== activeSearchId) return;
+
+      const topItems = await Promise.all(
+        response.results.slice(0, 8).map((entry) => entry.data()),
+      );
+      if (searchId !== activeSearchId) return;
+
+      renderResults(topItems);
+    } catch {
+      if (searchId === activeSearchId) {
+        renderStatus('Search temporarily unavailable. Please try again.');
+      }
+    }
+  }
+
+  function openSearch() {
+    if (!dialog || !input) return;
+    dialog.showModal();
+    input.focus();
+    input.select();
+    void ensurePagefind();
+  }
+
+  trigger?.addEventListener('click', openSearch);
+  closeBtn?.addEventListener('click', () => dialog?.close());
+
+  input?.addEventListener('input', () => {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(() => {
+      void runSearch(input.value);
+    }, 120);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (dialog?.open) {
+        dialog.close();
+      } else {
+        openSearch();
+      }
+    }
+  });
+
+  // Fallback for browsers without native <dialog closedby="any"> support (e.g. Safari)
+  if (dialog && !('closedBy' in HTMLDialogElement.prototype)) {
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) {
+        dialog.close();
+      }
+    });
+  }
+</script>

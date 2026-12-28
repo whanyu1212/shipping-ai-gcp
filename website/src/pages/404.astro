@@ -1,0 +1,25 @@
+---
+import { getCollection } from 'astro:content';
+import DocsLayout from '../layouts/DocsLayout.astro';
+import { buildSidebar } from '../lib/docs-nav';
+
+const base = import.meta.env.BASE_URL;
+const allDocs = await getCollection('docs');
+const sidebar = buildSidebar(allDocs, base);
+---
+
+<DocsLayout
+  title="Page not found"
+  description="The requested documentation page could not be found."
+  currentId=""
+  sidebar={sidebar}
+  headings={[]}
+  prev={null}
+  next={null}
+  hasH1={true}
+  indexable={false}
+>
+  <h1>Page not found</h1>
+  <p>The page you requested does not exist in this documentation set.</p>
+  <p><a href={`${base.replace(/\/$/, '')}/`}>Return to documentation home</a></p>
+</DocsLayout>

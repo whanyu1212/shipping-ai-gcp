@@ -196,3 +196,9 @@ backend.hcl
 !backend.hcl.example
 override.tf
 override.tf.json
+
+# Astro docs site build outputs & dependencies
+website/node_modules/
+website/dist/
+website/.astro/
+
