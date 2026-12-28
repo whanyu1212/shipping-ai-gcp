@@ -198,6 +198,10 @@ override.tf
 override.tf.json
 
 # Astro docs site build outputs & dependencies
+!website/package.json
+!website/tsconfig.json
+!website/src/lib/
+!website/src/lib/**
 website/node_modules/
 website/dist/
 website/.astro/
