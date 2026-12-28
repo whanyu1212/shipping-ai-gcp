@@ -1,0 +1,221 @@
+---
+import type { MarkdownHeading } from 'astro';
+import type { NavGroup, NavItem } from '../lib/docs-nav';
+import MobileDrawer from '../components/MobileDrawer.astro';
+import SearchDialog from '../components/SearchDialog.astro';
+import SidebarNav from '../components/SidebarNav.astro';
+import TableOfContents from '../components/TableOfContents.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description?: string;
+  currentId: string;
+  sidebar: NavGroup[];
+  headings: MarkdownHeading[];
+  prev: NavItem | null;
+  next: NavItem | null;
+  hasH1?: boolean;
+  indexable?: boolean;
+}
+
+const {
+  title,
+  description = 'Production MLOps, LLMOps, and Cloud Architecture monorepo on Google Cloud Platform.',
+  currentId,
+  sidebar,
+  headings,
+  prev,
+  next,
+  hasH1 = true,
+  indexable = true,
+} = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const homeHref = `${base}/`;
+const pageTitle = title === 'Shipping AI on GCP' ? title : `${title} | Shipping AI on GCP`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      try {
+        var stored = localStorage.getItem('color-scheme');
+        if (stored === 'light' || stored === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = stored;
+        }
+      } catch (e) {}
+    </script>
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="header-inner">
+        <div class="header-left">
+          <button
+            id="drawer-open"
+            class="icon-btn mobile-menu-btn"
+            type="button"
+            aria-label="Open navigation"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16"/>
+            </svg>
+          </button>
+
+          <a class="brand-link" href={homeHref}>
+            <img class="brand-mark" src={`${base}/favicon.svg`} alt="" width="24" height="24" />
+            <span>shipping-ai-gcp</span>
+          </a>
+        </div>
+
+        <div class="header-actions">
+          <button
+            id="search-trigger"
+            class="icon-btn search-trigger"
+            type="button"
+            aria-label="Search documentation"
+          >
+            <span class="search-trigger-left">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <span class="search-trigger-label">Search docs</span>
+            </span>
+            <kbd class="search-kbd">⌘K</kbd>
+          </button>
+
+          <ThemeToggle />
+
+          <a
+            class="icon-btn"
+            href="https://github.com/whanyu1212/shipping-ai-gcp"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub repository"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.95 10.95 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.42.36.79 1.07.79 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+            </svg>
+            <span class="github-label">GitHub</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <div class="docs-shell">
+      <aside class="desktop-sidebar">
+        <SidebarNav groups={sidebar} currentId={currentId} />
+      </aside>
+
+      <main id="main-content" class="docs-main" data-pagefind-body={indexable ? '' : undefined}>
+        <article class="prose">
+          {!hasH1 && <h1>{title}</h1>}
+          <slot />
+        </article>
+
+        {(prev || next) && (
+          <nav class="doc-pager" aria-label="Pagination" data-pagefind-ignore>
+            {prev && (
+              <a class="pager-link" href={prev.href}>
+                <span class="pager-dir">Previous</span>
+                <span class="pager-title">{prev.title}</span>
+              </a>
+            )}
+            {next && (
+              <a class="pager-link pager-link--next" href={next.href}>
+                <span class="pager-dir">Next</span>
+                <span class="pager-title">{next.title}</span>
+              </a>
+            )}
+          </nav>
+        )}
+      </main>
+
+      <TableOfContents headings={headings} />
+    </div>
+
+    <MobileDrawer groups={sidebar} currentId={currentId} />
+    <SearchDialog />
+
+    <script>
+      const mermaidNodes = Array.from(
+        document.querySelectorAll<HTMLElement>('.mermaid[data-mermaid-source]'),
+      );
+
+      if (mermaidNodes.length > 0) {
+        let renderCounter = 0;
+        let isRendering = false;
+        let rerenderQueued = false;
+
+        function resolveTheme(): 'dark' | 'default' {
+          const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+          if (meta?.content === 'dark') return 'dark';
+          if (meta?.content === 'light') return 'default';
+          return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
+        }
+
+        async function renderMermaid() {
+          if (isRendering) {
+            rerenderQueued = true;
+            return;
+          }
+          isRendering = true;
+
+          try {
+            const { default: mermaid } = await import('mermaid');
+            do {
+              rerenderQueued = false;
+              const theme = resolveTheme();
+              mermaid.initialize({
+                startOnLoad: false,
+                theme,
+                securityLevel: 'strict',
+                fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+              });
+
+              for (const node of mermaidNodes) {
+                const source = node.dataset.mermaidSource ?? '';
+                if (!source) continue;
+                const id = `mermaid-svg-${++renderCounter}`;
+                try {
+                  const { svg } = await mermaid.render(id, source);
+                  node.innerHTML = svg;
+                } catch {
+                  node.textContent = source;
+                }
+              }
+            } while (rerenderQueued);
+          } catch {
+            // Keep preformatted source text if mermaid fails to load
+          } finally {
+            isRendering = false;
+          }
+        }
+
+        void renderMermaid();
+        window.addEventListener('themechange', () => {
+          void renderMermaid();
+        });
+      }
+    </script>
+  </body>
+</html>

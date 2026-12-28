@@ -1,0 +1,82 @@
+<button id="theme-toggle" class="icon-btn" type="button">
+  <span class="theme-icon-dark">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span class="sr-only">Switch to dark theme</span>
+  </span>
+  <span class="theme-icon-light">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+    </svg>
+    <span class="sr-only">Switch to light theme</span>
+  </span>
+</button>
+
+<script>
+  const STORAGE_KEY = 'color-scheme';
+  const toggleBtn = document.getElementById('theme-toggle');
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function getSystemScheme(): 'light' | 'dark' {
+    return darkQuery.matches ? 'dark' : 'light';
+  }
+
+  function getStoredScheme(): 'light' | 'dark' | null {
+    try {
+      const value = localStorage.getItem(STORAGE_KEY);
+      return value === 'light' || value === 'dark' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function applyScheme(stored: 'light' | 'dark' | null) {
+    if (meta) {
+      meta.content = stored ?? 'light dark';
+    }
+    const active = stored ?? getSystemScheme();
+    if (toggleBtn) {
+      toggleBtn.setAttribute(
+        'aria-label',
+        active === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      );
+    }
+    window.dispatchEvent(new CustomEvent('themechange', { detail: { theme: active } }));
+  }
+
+  applyScheme(getStoredScheme());
+
+  toggleBtn?.addEventListener('click', () => {
+    const system = getSystemScheme();
+    const rendered = getStoredScheme() ?? system;
+    const target: 'light' | 'dark' = rendered === 'dark' ? 'light' : 'dark';
+    const nextStored = target === system ? null : target;
+
+    try {
+      if (nextStored === null) {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, nextStored);
+      }
+    } catch {
+      // Apply even if storage is blocked
+    }
+
+    applyScheme(nextStored);
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) {
+      applyScheme(getStoredScheme());
+    }
+  });
+
+  darkQuery.addEventListener('change', () => {
+    if (getStoredScheme() === null) {
+      applyScheme(null);
+    }
+  });
+</script>

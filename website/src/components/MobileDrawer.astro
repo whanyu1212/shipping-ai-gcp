@@ -1,0 +1,111 @@
+---
+import type { NavGroup } from '../lib/docs-nav';
+import SidebarNav from './SidebarNav.astro';
+
+interface Props {
+  groups: NavGroup[];
+  currentId: string;
+}
+
+const { groups, currentId } = Astro.props;
+---
+
+<dialog class="mobile-drawer" id="mobile-drawer" aria-label="Documentation navigation">
+  <div class="drawer-scroller">
+    <div class="drawer-sheet">
+      <div class="drawer-header">
+        <span class="drawer-title">Documentation</span>
+        <button id="drawer-close" class="icon-btn" type="button" aria-label="Close navigation" autofocus>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <SidebarNav groups={groups} currentId={currentId} />
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  const drawer = document.getElementById('mobile-drawer') as HTMLDialogElement | null;
+  const openBtn = document.getElementById('drawer-open');
+  const closeBtn = document.getElementById('drawer-close');
+  const scroller = drawer?.querySelector<HTMLElement>('.drawer-scroller') ?? null;
+  const sheet = drawer?.querySelector<HTMLElement>('.drawer-sheet') ?? null;
+
+  if (drawer && openBtn && closeBtn && scroller && sheet) {
+    const supportsInitialTarget = CSS.supports('scroll-initial-target', 'nearest');
+    let canCloseFromObserver = false;
+
+    async function openDrawer() {
+      canCloseFromObserver = false;
+      drawer!.showModal();
+      openBtn!.setAttribute('aria-expanded', 'true');
+
+      if (!supportsInitialTarget) {
+        scroller!.scrollTo({ left: scroller!.offsetWidth, behavior: 'instant' });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      }
+
+      if (drawer!.open) {
+        scroller!.scrollTo({ left: 0, behavior: 'auto' });
+      }
+    }
+
+    function closeDrawer() {
+      canCloseFromObserver = true;
+      scroller!.scrollTo({ left: scroller!.offsetWidth, behavior: 'auto' });
+    }
+
+    if (!CSS.supports('animation-timeline: scroll()')) {
+      scroller.addEventListener('scroll', () => {
+        const width = sheet.offsetWidth || 1;
+        const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / width));
+        drawer.style.setProperty('--drawer-backdrop', String(ratio));
+      });
+    }
+
+    const visibleThreshold = 1 / Math.max(window.innerWidth, 320);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.at(-1);
+        if (!entry || !drawer.open) return;
+
+        if (entry.intersectionRatio >= 0.95) {
+          canCloseFromObserver = true;
+        } else if (canCloseFromObserver && entry.intersectionRatio < visibleThreshold) {
+          drawer.close();
+        }
+      },
+      { root: drawer, threshold: [visibleThreshold, 0.95] },
+    );
+    observer.observe(sheet);
+
+    drawer.addEventListener('close', () => {
+      canCloseFromObserver = false;
+      openBtn.setAttribute('aria-expanded', 'false');
+    });
+
+    openBtn.addEventListener('click', () => {
+      void openDrawer();
+    });
+    closeBtn.addEventListener('click', closeDrawer);
+
+    drawer.addEventListener('click', (event) => {
+      if (!sheet.contains(event.target as Node)) {
+        closeDrawer();
+      }
+    });
+
+    drawer.addEventListener('cancel', (event) => {
+      if (event.cancelable) {
+        event.preventDefault();
+        closeDrawer();
+      }
+    });
+  }
+</script>

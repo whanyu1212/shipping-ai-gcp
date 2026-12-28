@@ -1,0 +1,31 @@
+---
+import type { NavGroup } from '../lib/docs-nav';
+
+interface Props {
+  groups: NavGroup[];
+  currentId: string;
+}
+
+const { groups, currentId } = Astro.props;
+---
+
+<nav class="sidebar-groups" aria-label="Documentation">
+  {groups.map((group) => (
+    <section>
+      <p class="sidebar-group-title">{group.label}</p>
+      <ul class="sidebar-list">
+        {group.items.map((item) => (
+          <li>
+            <a
+              class="sidebar-link"
+              href={item.href}
+              aria-current={item.id === currentId ? 'page' : undefined}
+            >
+              {item.title}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</nav>

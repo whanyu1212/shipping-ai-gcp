@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test test-cov serve-rental train-rental docker-rental tf-fmt tf-validate
+.PHONY: help sync lint format test test-cov serve-rental train-rental docker-rental tf-fmt tf-validate docs-dev docs-build
 
 help:
 	@echo "shipping-ai-gcp monorepo targets:"
@@ -12,6 +12,8 @@ help:
 	@echo "  make docker-rental Build lean serving image for rental_tabular"
 	@echo "  make tf-fmt        Check Terraform formatting across infra/terraform"
 	@echo "  make tf-validate   Init (no backend) and validate Terraform stacks"
+	@echo "  make docs-dev      Run pure Astro docs site locally"
+	@echo "  make docs-build    Type-check, build Astro docs site & generate Pagefind index"
 
 sync:
 	uv sync --all-extras
@@ -52,3 +54,9 @@ tf-validate:
 		echo "=== Validating $$stack ==="; \
 		(cd "$$stack" && terraform init -backend=false -input=false && terraform validate) || exit 1; \
 	done
+
+docs-dev:
+	cd website && pnpm run dev
+
+docs-build:
+	cd website && pnpm run build
