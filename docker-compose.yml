@@ -14,8 +14,10 @@ services:
       - PYTHONUNBUFFERED=1
       - LOG_LEVEL=INFO
       - LOG_FORMAT=console
+      - MODEL_REGISTRY_URI=/app/models
+      - BASELINE_PATH=/app/registry/production_baseline.json
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import requests; r = requests.get('http://localhost:8000/health/ready', timeout=5); r.raise_for_status()"]
       interval: 30s
       timeout: 10s
       retries: 3

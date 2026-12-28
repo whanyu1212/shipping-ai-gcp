@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in your values.
+project_id        = "fleet-anagram-244304"
+region            = "us-central1"
+github_repository = "whanyu1212/shipping-ai-gcp"
+
+# Optional: set your Cloud Billing Account ID to enable monthly budget alerts.
+# Find it via: gcloud billing accounts list
+billing_account_id    = ""
+monthly_budget_amount = 50
+currency_code         = "USD"

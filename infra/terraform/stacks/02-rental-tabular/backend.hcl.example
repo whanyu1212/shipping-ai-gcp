@@ -1,0 +1,4 @@
+# Copy to backend.hcl (gitignored) and run:
+#   terraform init -backend-config=backend.hcl
+bucket = "fleet-anagram-244304-tfstate"
+prefix = "terraform/state/02-rental-tabular"

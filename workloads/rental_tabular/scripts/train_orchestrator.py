@@ -22,7 +22,10 @@ from rental_prediction.models import LightGBMModel, XGBoostModel
 from rental_prediction.preprocessor.data_preprocessor import DataPreprocessor
 from rental_prediction.training.experiment_tracking import ExperimentTracker
 from rental_prediction.training.trainer import Trainer
-from rental_prediction.utils.model_registry import ModelRegistry
+from rental_prediction.utils.model_registry import (
+    ModelRegistryProtocol,
+    build_model_registry,
+)
 
 
 def parse_args():
@@ -50,7 +53,12 @@ def parse_args():
         "--registry-path",
         type=str,
         default="workloads/rental_tabular/models",
-        help="Directory path for local model registry artifacts",
+        help="Local directory or gs://bucket/prefix URI for model registry artifacts",
+    )
+    parser.add_argument(
+        "--promote-baseline",
+        action="store_true",
+        help="Write best_model metadata to production_baseline.json inside the registry",
     )
     parser.add_argument(
         "--output",
@@ -73,7 +81,7 @@ def train_model(
     data,
     config: ModelConfig,
     tracker: ExperimentTracker,
-    registry: ModelRegistry,
+    registry: ModelRegistryProtocol,
 ) -> Dict[str, Any]:
     """Train a single model and return metrics.
 
@@ -110,11 +118,14 @@ def train_model(
         model_registry=registry,
     )
 
-    metrics = trainer.train(data, run_name=f"{model_name}-production")
+    metrics = trainer.train(
+        data, run_name=f"{model_name}-production", model_name=model_name
+    )
 
     result = {
         "name": model_name,
         "model_class": model_class.__name__,
+        "version": trainer.last_saved_version,
         "val_rmse": metrics["val_rmse"],
         "val_r2": metrics["val_r2"],
         "test_rmse": metrics["test_rmse"],
@@ -152,7 +163,7 @@ def main():
         experiment_name="rental-prediction-production",
         tracking_uri=args.mlflow_uri,
     )
-    registry = ModelRegistry(registry_path=Path(args.registry_path))
+    registry = build_model_registry(args.registry_path)
 
     # Determine which models to train
     models_to_train = []
@@ -186,6 +197,9 @@ def main():
     logger.info(
         f"\n🏆 Best model: {best_model['name']} (RMSE: {best_model['test_rmse']:.4f})"
     )
+
+    if args.promote_baseline:
+        registry.save_production_baseline(best_model)
 
     # Generate report
     report = {

@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in your values.
+project_id     = "fleet-anagram-244304"
+region         = "us-central1"
+tfstate_bucket = "fleet-anagram-244304-tfstate"
+
+# Defaults align with existing Cloud Run service & Artifact Registry image.
+service_name          = "rental-prediction-api"
+allow_unauthenticated = true
+min_instances         = 0
+max_instances         = 5

@@ -16,7 +16,7 @@ from loguru import logger
 from sklearn.model_selection import train_test_split
 
 from rental_prediction.training.experiment_tracking import ExperimentTracker
-from rental_prediction.utils.model_registry import ModelRegistry
+from rental_prediction.utils.model_registry import ModelRegistryProtocol
 
 
 class Trainer:
@@ -55,7 +55,7 @@ class Trainer:
         preprocessor,
         config,
         experiment_tracker: Optional[ExperimentTracker] = None,
-        model_registry: Optional[ModelRegistry] = None,
+        model_registry: Optional[ModelRegistryProtocol] = None,
     ):
         """Initialize the trainer with model, preprocessor, and configuration.
 
@@ -79,6 +79,7 @@ class Trainer:
         self.experiment_tracker = experiment_tracker
         self.model_registry = model_registry
         self.metrics = {}
+        self.last_saved_version: Optional[str] = None
 
     def _split_data(
         self, data: pd.DataFrame
@@ -137,7 +138,10 @@ class Trainer:
         return X_train, X_val, X_test, y_train, y_val, y_test
 
     def train(
-        self, data: pd.DataFrame, run_name: Optional[str] = None
+        self,
+        data: pd.DataFrame,
+        run_name: Optional[str] = None,
+        model_name: Optional[str] = None,
     ) -> Dict[str, float]:
         """Execute the complete end-to-end training pipeline.
 
@@ -238,10 +242,10 @@ class Trainer:
             # Step 6: Save model to registry
             if self.model_registry:
                 logger.info("Saving model to registry")
-                model_name = f"{self.model.__class__.__name__}"
+                registered_name = model_name or self.model.__class__.__name__
                 version = self.model_registry.save_model(
                     model=self.model.model,
-                    model_name=model_name,
+                    model_name=registered_name,
                     metadata={
                         "model_params": self.model.model_params,
                         "metrics": self.metrics,
@@ -251,7 +255,8 @@ class Trainer:
                         },
                     },
                 )
-                logger.info(f"Model saved as {model_name} version {version}")
+                self.last_saved_version = version
+                logger.info(f"Model saved as {registered_name} version {version}")
 
             logger.info("Training pipeline completed successfully")
 
