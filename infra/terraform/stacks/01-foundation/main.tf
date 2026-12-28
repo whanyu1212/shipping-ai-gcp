@@ -142,6 +142,14 @@ resource "google_artifact_registry_repository_iam_member" "deployer_ar_writer" {
   member     = "serviceAccount:${google_service_account.github_deployer.email}"
 }
 
+# Deployer SA: read-only access to artifacts bucket so deploy.yml can resolve & pin
+# model_name/model_version from production_baseline.json onto each immutable revision
+resource "google_storage_bucket_iam_member" "deployer_artifacts_viewer" {
+  bucket = module.artifacts_bucket.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.github_deployer.email}"
+}
+
 # Deployer SA: deploy Cloud Run revisions & update traffic splits
 resource "google_project_iam_member" "deployer_run_developer" {
   project = var.project_id

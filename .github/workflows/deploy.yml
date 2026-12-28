@@ -13,6 +13,16 @@ on:
         required: true
         default: true
         type: boolean
+      model_name:
+        description: 'Optional model name override to pin on this revision (defaults to GCS production_baseline.json)'
+        required: false
+        default: ''
+        type: string
+      model_version:
+        description: 'Optional model version override to pin on this revision (defaults to GCS production_baseline.json)'
+        required: false
+        default: ''
+        type: string
 
   push:
     branches:
@@ -55,6 +65,8 @@ jobs:
           WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
           DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA }}
           CANARY_PCT: ${{ github.event.inputs.canary_percent || '10' }}
+          INPUT_MODEL_NAME: ${{ github.event.inputs.model_name || '' }}
+          INPUT_MODEL_VERSION: ${{ github.event.inputs.model_version || '' }}
         run: |
           if [ -z "${WIF_PROVIDER}" ] || [ -z "${DEPLOYER_SA}" ]; then
             echo "❌ Missing GCP_WIF_PROVIDER or GCP_DEPLOYER_SA repository variables."
@@ -63,6 +75,14 @@ jobs:
           fi
           if ! [[ "${CANARY_PCT}" =~ ^[0-9]+$ ]] || [ "${CANARY_PCT}" -lt 0 ] || [ "${CANARY_PCT}" -gt 100 ]; then
             echo "❌ canary_percent must be an integer between 0 and 100 (got: ${CANARY_PCT})"
+            exit 1
+          fi
+          if [ -n "${INPUT_MODEL_NAME}" ] && ! [[ "${INPUT_MODEL_NAME}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "❌ Invalid model_name format"
+            exit 1
+          fi
+          if [ -n "${INPUT_MODEL_VERSION}" ] && ! [[ "${INPUT_MODEL_VERSION}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "❌ Invalid model_version format"
             exit 1
           fi
 
@@ -95,20 +115,87 @@ jobs:
           echo "IMAGE_TAG=${IMAGE_TAG}" >> "$GITHUB_ENV"
           echo "IMAGE_LATEST=${IMAGE_LATEST}" >> "$GITHUB_ENV"
 
+      - name: Resolve immutable model name and version for this revision
+        id: resolve_model
+        env:
+          INPUT_MODEL_NAME: ${{ github.event.inputs.model_name || '' }}
+          INPUT_MODEL_VERSION: ${{ github.event.inputs.model_version || '' }}
+          FALLBACK_REGISTRY_URI: ${{ vars.RENTAL_MODEL_REGISTRY_URI || '' }}
+        run: |
+          SERVICE_JSON=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region "${REGION}" \
+            --format json)
+
+          SERVICE_URL=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.url // empty')
+          REGISTRY_URI=$(printf '%s' "${SERVICE_JSON}" | jq -r '
+            .spec.template.spec.containers[0].env[]?
+            | select(.name=="MODEL_REGISTRY_URI")
+            | .value
+          ' | head -n 1)
+          REGISTRY_URI="${REGISTRY_URI:-${FALLBACK_REGISTRY_URI}}"
+
+          PINNED_NAME="${INPUT_MODEL_NAME}"
+          PINNED_VERSION="${INPUT_MODEL_VERSION}"
+
+          if [ -z "${PINNED_NAME}" ] || [ -z "${PINNED_VERSION}" ]; then
+            if [ -z "${REGISTRY_URI}" ] || [[ "${REGISTRY_URI}" != gs://* ]]; then
+              echo "❌ MODEL_REGISTRY_URI must be configured as a gs:// URI to pin model artifacts per revision."
+              exit 1
+            fi
+
+            BASELINE_URI="${REGISTRY_URI%/}/production_baseline.json"
+            echo "Reading candidate baseline from ${BASELINE_URI}..."
+            BASELINE_JSON=$(gcloud storage cat "${BASELINE_URI}")
+
+            if [ -z "${PINNED_NAME}" ]; then
+              PINNED_NAME=$(printf '%s' "${BASELINE_JSON}" | jq -r '.name // empty')
+            fi
+            if [ -z "${PINNED_VERSION}" ]; then
+              PINNED_VERSION=$(printf '%s' "${BASELINE_JSON}" | jq -r '.version // empty')
+            fi
+          fi
+
+          if [ -z "${PINNED_NAME}" ]; then
+            echo "❌ Could not resolve model name to pin on revision."
+            exit 1
+          fi
+
+          # If baseline did not include an explicit version, resolve the latest model.pkl directory in GCS
+          if [ -z "${PINNED_VERSION}" ]; then
+            PINNED_VERSION=$(gcloud storage ls "${REGISTRY_URI%/}/${PINNED_NAME}/**/model.pkl" \
+              | awk -F'/' '{print $(NF-1)}' | sort | tail -n 1)
+          fi
+
+          if [ -z "${PINNED_VERSION}" ]; then
+            echo "❌ Could not resolve model version for ${PINNED_NAME} under ${REGISTRY_URI}."
+            exit 1
+          fi
+
+          echo "service_url=${SERVICE_URL}" >> "$GITHUB_OUTPUT"
+          echo "model_name=${PINNED_NAME}" >> "$GITHUB_OUTPUT"
+          echo "model_version=${PINNED_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "📌 Pinning revision to model=${PINNED_NAME} version=${PINNED_VERSION}"
+
       - name: Deploy canary revision with 0% production traffic
         id: deploy_canary
+        env:
+          PINNED_MODEL_NAME: ${{ steps.resolve_model.outputs.model_name }}
+          PINNED_MODEL_VERSION: ${{ steps.resolve_model.outputs.model_version }}
         run: |
-          # Only update the image & canary tag; Terraform 02-rental-tabular owns SA, probes, CPU/memory, and env vars.
+          # Update only the container image, canary tag, and pinned MODEL_NAME/MODEL_VERSION so each
+          # revision is immutable (code + model) and rollbacks restore both together.
           gcloud run deploy "${SERVICE_NAME}" \
             --image "${IMAGE_TAG}" \
             --region "${REGION}" \
             --no-traffic \
-            --tag canary
+            --tag canary \
+            --update-env-vars "MODEL_NAME=${PINNED_MODEL_NAME},MODEL_VERSION=${PINNED_MODEL_VERSION}"
 
           SERVICE_JSON=$(gcloud run services describe "${SERVICE_NAME}" \
             --region "${REGION}" \
             --format json)
 
+          SERVICE_URL=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.url // empty')
           CANARY_URL=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.traffic[] | select(.tag=="canary") | .url' | head -n 1)
           CANARY_REVISION=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.traffic[] | select(.tag=="canary") | .revisionName' | head -n 1)
 
@@ -117,18 +204,28 @@ jobs:
             exit 1
           fi
 
+          echo "service_url=${SERVICE_URL}" >> "$GITHUB_OUTPUT"
           echo "canary_url=${CANARY_URL}" >> "$GITHUB_OUTPUT"
           echo "canary_revision=${CANARY_REVISION}" >> "$GITHUB_OUTPUT"
           echo "🐤 Canary revision ${CANARY_REVISION} live at ${CANARY_URL} (0% prod traffic)"
 
-      - name: Smoke-test tagged canary revision
+      - name: Smoke-test tagged canary revision (IAM-authenticated)
         env:
+          SERVICE_URL: ${{ steps.deploy_canary.outputs.service_url }}
           CANARY_URL: ${{ steps.deploy_canary.outputs.canary_url }}
         run: |
+          # Attach a Google-signed OIDC ID token so smoke tests work for both public and private
+          # (allow_unauthenticated = false) Cloud Run services.
+          ID_TOKEN=$(gcloud auth print-identity-token --audiences="${SERVICE_URL}")
+          echo "::add-mask::${ID_TOKEN}"
+
           echo "Polling ${CANARY_URL}/health/ready ..."
           READY=false
           for attempt in $(seq 1 12); do
-            STATUS=$(curl -s --max-time 15 -o /tmp/ready.json -w "%{http_code}" "${CANARY_URL}/health/ready") || STATUS="000"
+            STATUS=$(curl -s --max-time 15 \
+              -H "Authorization: Bearer ${ID_TOKEN}" \
+              -o /tmp/ready.json -w "%{http_code}" \
+              "${CANARY_URL}/health/ready") || STATUS="000"
             echo "Attempt ${attempt}: HTTP ${STATUS}"
             if [ "${STATUS}" = "200" ]; then
               READY=true
@@ -145,9 +242,11 @@ jobs:
           fi
 
           echo "Running /predict smoke test against canary..."
-          PRED_STATUS=$(curl -s --max-time 15 -o /tmp/predict.json -w "%{http_code}" \
-            -X POST "${CANARY_URL}/predict" \
+          PRED_STATUS=$(curl -s --max-time 15 \
+            -H "Authorization: Bearer ${ID_TOKEN}" \
             -H "Content-Type: application/json" \
+            -o /tmp/predict.json -w "%{http_code}" \
+            -X POST "${CANARY_URL}/predict" \
             -d '{
               "features": {
                 "area": 85.5,
@@ -199,12 +298,12 @@ jobs:
 
       - name: Publish deployment summary
         env:
+          SERVICE_URL: ${{ steps.deploy_canary.outputs.service_url }}
           CANARY_URL: ${{ steps.deploy_canary.outputs.canary_url }}
           CANARY_REV: ${{ steps.deploy_canary.outputs.canary_revision }}
+          PINNED_MODEL_NAME: ${{ steps.resolve_model.outputs.model_name }}
+          PINNED_MODEL_VERSION: ${{ steps.resolve_model.outputs.model_version }}
         run: |
-          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
-            --region "${REGION}" \
-            --format 'value(status.url)')
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           # 🚀 Cloud Run Canary Deployment
 
@@ -213,6 +312,7 @@ jobs:
           | Service | \`${SERVICE_NAME}\` |
           | Region | \`${REGION}\` |
           | Image | \`${IMAGE_TAG}\` |
+          | Pinned Model | \`${PINNED_MODEL_NAME}@${PINNED_MODEL_VERSION}\` |
           | Canary Revision | \`${CANARY_REV}\` |
           | Canary URL | ${CANARY_URL} |
           | Production URL | ${SERVICE_URL} |

@@ -66,11 +66,13 @@ resource "google_cloud_run_v2_service" "this" {
     }
   }
 
-  # Terraform owns the service shell (IAM, probes, limits, env config);
-  # GitHub Actions owns container image updates and canary traffic splits.
+  # Terraform owns the service shell (IAM, probes, limits, base env);
+  # GitHub Actions owns container image updates, per-revision pinned MODEL_NAME/MODEL_VERSION,
+  # and canary traffic splits.
   lifecycle {
     ignore_changes = [
       template[0].containers[0].image,
+      template[0].containers[0].env,
       traffic,
       client,
       client_version,

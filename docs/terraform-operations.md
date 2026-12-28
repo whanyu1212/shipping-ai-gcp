@@ -79,16 +79,18 @@ done
 
 ---
 
-## 3. Standard Day-to-Day Workflow
+## 3. First-Time Apply & Day-to-Day Workflow
 
 Always review the `plan` diff before applying, especially watching for **`-/+` (destroy and recreate)** on stateful resources like GCS buckets.
 
+### 3.1 Apply `01-foundation` first
+
 ```bash
-# 1. Local format & static validation (from repo root, no GCP calls needed)
+# Local format & static validation (from repo root, no GCP calls needed)
 make tf-fmt
 make tf-validate
 
-# 2. Plan & apply a specific stack
+# Plan & apply foundation resources (APIs, WIF, SAs, Artifact Registry, GCS bucket)
 cd infra/terraform/stacks/01-foundation
 terraform init -backend-config=backend.hcl
 terraform plan -out=tfplan
@@ -96,7 +98,32 @@ terraform apply tfplan
 rm -f tfplan
 ```
 
-Once `01-foundation` is applied, repeat for `02-rental-tabular`:
+### 3.2 Bootstrap initial model artifact & container image (fresh project only)
+
+Because `02-rental-tabular` deploys `rental-prediction-api:latest` with a `/health/ready` startup probe that requires a loaded model from GCS, a **fresh project** must seed the initial model and push the initial container image **before** applying `02-rental-tabular`:
+
+```bash
+# Run from repo root
+BUCKET=$(cd infra/terraform/stacks/01-foundation && terraform output -raw artifacts_bucket_name)
+AR_URL=$(cd infra/terraform/stacks/01-foundation && terraform output -raw artifact_registry_url)
+
+# 1. Train & upload initial model + production_baseline.json to GCS
+uv run python workloads/rental_tabular/scripts/train_orchestrator.py \
+  --model-type both \
+  --n-trials 20 \
+  --data-path workloads/rental_tabular/data/rent_apartments.csv \
+  --registry-path "gs://${BUCKET}/rental_tabular" \
+  --promote-baseline
+
+# 2. Build & push the initial lean serving image to Artifact Registry
+gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+docker build -f workloads/rental_tabular/Dockerfile -t "${AR_URL}/rental-prediction-api:latest" .
+docker push "${AR_URL}/rental-prediction-api:latest"
+```
+
+*(Optional)* Pin `model_name` and `model_version` from `artifacts/training_report.json` in `02-rental-tabular/terraform.tfvars` so the initial Cloud Run revision is pinned from day one (all subsequent CI rollouts automatically resolve and pin `MODEL_NAME` + `MODEL_VERSION` per revision).
+
+### 3.3 Apply `02-rental-tabular`
 
 ```bash
 cd infra/terraform/stacks/02-rental-tabular
@@ -166,20 +193,9 @@ Add these **Repository Variables** in GitHub (`Settings → Secrets and variable
 
 Then **delete the legacy `GCP_SA_KEY` secret** in GitHub Secrets and disable/delete the old key in GCP IAM.
 
-### Seeding your first model artifact to GCS
+### Triggering model updates safely
 
-Because the serving Dockerfile no longer bakes `models/` into the image, upload an initial trained model + `production_baseline.json` to GCS before triggering a Cloud Run deploy:
-
-```bash
-BUCKET=$(cd infra/terraform/stacks/01-foundation && terraform output -raw artifacts_bucket_name)
-
-uv run python workloads/rental_tabular/scripts/train_orchestrator.py \
-  --model-type both \
-  --n-trials 20 \
-  --data-path workloads/rental_tabular/data/rent_apartments.csv \
-  --registry-path "gs://${BUCKET}/rental_tabular" \
-  --promote-baseline
-```
+When you train and upload a new candidate model with `train_orchestrator.py --registry-path "gs://${BUCKET}/rental_tabular" --promote-baseline`, existing Cloud Run revisions remain pinned to their previously verified `MODEL_NAME` and `MODEL_VERSION`. Trigger `Deploy Rental API to Cloud Run (WIF + Canary)` (or pass explicit `model_name`/`model_version` inputs) to deploy a new canary revision pinned to the candidate artifact, run authenticated `/health/ready` + `/predict` smoke tests at 0% traffic, and promote or roll back code and model atomically.
 
 ### Optional: enabling read-only PR `terraform plan` in CI
 
@@ -204,6 +220,7 @@ Then set `GCP_TF_PLANNER_SA` and `GCP_TFSTATE_BUCKET` (plus `GCP_BILLING_ACCOUNT
 lifecycle {
   ignore_changes = [
     template[0].containers[0].image,
+    template[0].containers[0].env,
     traffic,
     client,
     client_version,
@@ -211,8 +228,8 @@ lifecycle {
 }
 ```
 
-- **Terraform owns the service shell:** runtime SA, memory/CPU limits, scaling bounds, `/health/ready` + `/health/live` probes, `MODEL_REGISTRY_URI`, and 5xx alert policies.
-- **GitHub Actions (`deploy.yml`) owns releases:** building new container images, deploying `--no-traffic --tag canary`, running smoke tests, and shifting traffic (`10% → 100%`).
+- **Terraform owns the service shell:** runtime SA, memory/CPU limits, scaling bounds, `/health/ready` + `/health/live` probes, base `MODEL_REGISTRY_URI`, IAM invokers (including `github-deployer` for private smoke tests), and 5xx alert policies.
+- **GitHub Actions (`deploy.yml`) owns releases:** building immutable SHA images, resolving and pinning `MODEL_NAME` + `MODEL_VERSION` per revision, deploying `--no-traffic --tag canary`, running IAM-authenticated smoke tests, tagging `:latest` only after verification, and shifting traffic.
 
 This avoids the classic CI/Terraform tug-of-war where `terraform apply` accidentally reverts a newer Cloud Run image or overrides a live canary traffic split.
 

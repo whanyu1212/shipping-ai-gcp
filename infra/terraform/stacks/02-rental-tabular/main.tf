@@ -16,8 +16,21 @@ locals {
 
   artifact_registry_url   = data.terraform_remote_state.foundation.outputs.artifact_registry_url
   artifacts_bucket_name   = data.terraform_remote_state.foundation.outputs.artifacts_bucket_name
+  deployer_sa_email       = data.terraform_remote_state.foundation.outputs.deployer_sa_email
   rental_runtime_sa_email = data.terraform_remote_state.foundation.outputs.rental_runtime_sa_email
   initial_image           = coalesce(var.initial_image, "${local.artifact_registry_url}/${var.service_name}:latest")
+
+  base_env_vars = {
+    PYTHONUNBUFFERED   = "1"
+    LOG_FORMAT         = "json"
+    LOG_LEVEL          = var.log_level
+    MODEL_REGISTRY_URI = "gs://${local.artifacts_bucket_name}/${var.model_registry_prefix}"
+  }
+
+  pinned_model_env_vars = merge(
+    var.model_name != "" ? { MODEL_NAME = var.model_name } : {},
+    var.model_version != "" ? { MODEL_VERSION = var.model_version } : {},
+  )
 }
 
 module "rental_api" {
@@ -31,17 +44,13 @@ module "rental_api" {
   min_instances         = var.min_instances
   max_instances         = var.max_instances
   allow_unauthenticated = var.allow_unauthenticated
-  invoker_members       = var.invoker_members
-  startup_probe_path    = "/health/ready"
-  liveness_probe_path   = "/health/live"
-  labels                = local.common_labels
-
-  env_vars = {
-    PYTHONUNBUFFERED   = "1"
-    LOG_FORMAT         = "json"
-    LOG_LEVEL          = var.log_level
-    MODEL_REGISTRY_URI = "gs://${local.artifacts_bucket_name}/${var.model_registry_prefix}"
-  }
+  # Always allow github-deployer to invoke the service so authenticated canary smoke tests
+  # succeed even when allow_unauthenticated = false.
+  invoker_members     = distinct(concat(var.invoker_members, ["serviceAccount:${local.deployer_sa_email}"]))
+  startup_probe_path  = "/health/ready"
+  liveness_probe_path = "/health/live"
+  labels              = local.common_labels
+  env_vars            = merge(local.base_env_vars, local.pinned_model_env_vars)
 }
 
 resource "google_monitoring_alert_policy" "rental_api_5xx" {

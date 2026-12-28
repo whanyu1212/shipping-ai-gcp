@@ -38,6 +38,18 @@ variable "model_registry_prefix" {
   default     = "rental_tabular"
 }
 
+variable "model_name" {
+  description = "Optional pinned model name for initial revision (subsequent revisions pinned by deploy.yml)"
+  type        = string
+  default     = ""
+}
+
+variable "model_version" {
+  description = "Optional pinned model version for initial revision (subsequent revisions pinned by deploy.yml)"
+  type        = string
+  default     = ""
+}
+
 variable "log_level" {
   description = "Application log level"
   type        = string
