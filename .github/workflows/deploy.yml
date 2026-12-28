@@ -1,153 +1,153 @@
-name: Deploy to Cloud Run
+name: Deploy Rental API to Cloud Run (WIF + Canary)
 
 on:
-  # Manual deployment trigger
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Deployment environment'
+      canary_percent:
+        description: 'Canary traffic percentage when auto_promote is false (0-100)'
         required: true
-        default: 'production'
-        type: choice
-        options:
-          - production
-          - staging
+        default: '10'
+        type: string
+      auto_promote:
+        description: 'Promote canary revision to 100% traffic immediately after smoke tests pass'
+        required: true
+        default: true
+        type: boolean
 
-  # Automatic deployment when model is promoted
   push:
-    paths:
-      - 'workloads/rental_tabular/registry/production_baseline.json'
     branches:
       - main
+    paths:
+      - 'libs/platform_common/src/**'
+      - 'workloads/rental_tabular/src/**'
+      - 'workloads/rental_tabular/Dockerfile'
+      - 'workloads/rental_tabular/pyproject.toml'
+      - 'uv.lock'
+
+permissions:
+  contents: read
+  id-token: write
+
+# Serialize deployments so overlapping runs cannot race on the single --tag canary revision
+concurrency:
+  group: deploy-rental-api
+  cancel-in-progress: false
 
 env:
-  PROJECT_ID: fleet-anagram-244304
-  REGION: us-central1  # Change to your preferred region
-  SERVICE_NAME: rental-prediction-api
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'fleet-anagram-244304' }}
+  REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  ARTIFACT_REGISTRY_REPO: ${{ vars.GCP_ARTIFACT_REGISTRY_REPO || 'ml-models' }}
+  SERVICE_NAME: ${{ vars.RENTAL_SERVICE_NAME || 'rental-prediction-api' }}
   IMAGE_NAME: rental-prediction-api
 
 jobs:
   deploy:
+    # Skip automatic push deploys until WIF repository variables are configured via Terraform 01-foundation
+    if: ${{ github.event_name == 'workflow_dispatch' || (vars.GCP_WIF_PROVIDER != '' && vars.GCP_DEPLOYER_SA != '') }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Authenticate to Google Cloud
+      - name: Validate inputs and WIF configuration
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA }}
+          CANARY_PCT: ${{ github.event.inputs.canary_percent || '10' }}
+        run: |
+          if [ -z "${WIF_PROVIDER}" ] || [ -z "${DEPLOYER_SA}" ]; then
+            echo "❌ Missing GCP_WIF_PROVIDER or GCP_DEPLOYER_SA repository variables."
+            echo "Apply infra/terraform/stacks/01-foundation and copy its outputs into GitHub repo variables."
+            exit 1
+          fi
+          if ! [[ "${CANARY_PCT}" =~ ^[0-9]+$ ]] || [ "${CANARY_PCT}" -lt 0 ] || [ "${CANARY_PCT}" -gt 100 ]; then
+            echo "❌ canary_percent must be an integer between 0 and 100 (got: ${CANARY_PCT})"
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud via WIF
         uses: google-github-actions/auth@v2
         with:
-          # TODO (PR 2): Migrate from static JSON key to Workload Identity Federation (WIF)
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Configure Docker for Artifact Registry
         run: |
-          gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Create Artifact Registry repository (if needed)
+      - name: Build and push immutable SHA serving image
         run: |
-          # Check if repository exists, create if not
-          gcloud artifacts repositories describe ml-models \
-            --location=${{ env.REGION }} 2>/dev/null || \
-          gcloud artifacts repositories create ml-models \
-            --repository-format=docker \
-            --location=${{ env.REGION }} \
-            --description="ML model serving containers"
+          REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${ARTIFACT_REGISTRY_REPO}"
+          IMAGE_TAG="${REGISTRY}/${IMAGE_NAME}:${GITHUB_SHA}"
+          IMAGE_LATEST="${REGISTRY}/${IMAGE_NAME}:latest"
 
-      - name: Build Docker image
+          docker build \
+            -f workloads/rental_tabular/Dockerfile \
+            -t "${IMAGE_TAG}" \
+            .
+
+          docker push "${IMAGE_TAG}"
+
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> "$GITHUB_ENV"
+          echo "IMAGE_LATEST=${IMAGE_LATEST}" >> "$GITHUB_ENV"
+
+      - name: Deploy canary revision with 0% production traffic
+        id: deploy_canary
         run: |
-          IMAGE_TAG="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/ml-models/${{ env.IMAGE_NAME }}:${{ github.sha }}"
-          IMAGE_LATEST="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/ml-models/${{ env.IMAGE_NAME }}:latest"
+          # Only update the image & canary tag; Terraform 02-rental-tabular owns SA, probes, CPU/memory, and env vars.
+          gcloud run deploy "${SERVICE_NAME}" \
+            --image "${IMAGE_TAG}" \
+            --region "${REGION}" \
+            --no-traffic \
+            --tag canary
 
-          docker build -f workloads/rental_tabular/Dockerfile -t "${IMAGE_TAG}" -t "${IMAGE_LATEST}" .
+          SERVICE_JSON=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region "${REGION}" \
+            --format json)
 
-          echo "IMAGE_TAG=${IMAGE_TAG}" >> $GITHUB_ENV
-          echo "IMAGE_LATEST=${IMAGE_LATEST}" >> $GITHUB_ENV
+          CANARY_URL=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.traffic[] | select(.tag=="canary") | .url' | head -n 1)
+          CANARY_REVISION=$(printf '%s' "${SERVICE_JSON}" | jq -r '.status.traffic[] | select(.tag=="canary") | .revisionName' | head -n 1)
 
-      - name: Push Docker image to Artifact Registry
-        run: |
-          docker push ${{ env.IMAGE_TAG }}
-          docker push ${{ env.IMAGE_LATEST }}
-
-      - name: Deploy to Cloud Run
-        run: |
-          gcloud run deploy ${{ env.SERVICE_NAME }} \
-            --image ${{ env.IMAGE_TAG }} \
-            --platform managed \
-            --region ${{ env.REGION }} \
-            --allow-unauthenticated \
-            --memory 2Gi \
-            --cpu 2 \
-            --min-instances 0 \
-            --max-instances 10 \
-            --timeout 300 \
-            --set-env-vars "PYTHONUNBUFFERED=1,LOG_LEVEL=INFO" \
-            --port 8000
-
-      - name: Get service URL
-        id: get-url
-        run: |
-          SERVICE_URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
-            --region ${{ env.REGION }} \
-            --format 'value(status.url)')
-          echo "service_url=${SERVICE_URL}" >> $GITHUB_OUTPUT
-          echo "🚀 Service deployed at: ${SERVICE_URL}"
-
-      - name: Test deployment
-        run: |
-          SERVICE_URL="${{ steps.get-url.outputs.service_url }}"
-          echo "Testing health endpoint..."
-
-          # Wait for service to be ready
-          sleep 10
-
-          # Test health endpoint
-          HEALTH_RESPONSE=$(curl -s "${SERVICE_URL}/health")
-          echo "Health check response: ${HEALTH_RESPONSE}"
-
-          # Verify API is responding
-          if echo "${HEALTH_RESPONSE}" | grep -q "healthy\|unhealthy"; then
-            echo "✅ API is responding correctly"
-          else
-            echo "❌ API health check failed"
+          if [ -z "${CANARY_URL}" ] || [ -z "${CANARY_REVISION}" ]; then
+            echo "❌ Failed to resolve canary URL or revision name"
             exit 1
           fi
 
-      - name: Create deployment summary
+          echo "canary_url=${CANARY_URL}" >> "$GITHUB_OUTPUT"
+          echo "canary_revision=${CANARY_REVISION}" >> "$GITHUB_OUTPUT"
+          echo "🐤 Canary revision ${CANARY_REVISION} live at ${CANARY_URL} (0% prod traffic)"
+
+      - name: Smoke-test tagged canary revision
+        env:
+          CANARY_URL: ${{ steps.deploy_canary.outputs.canary_url }}
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<EOF
-          # 🚀 Cloud Run Deployment
+          echo "Polling ${CANARY_URL}/health/ready ..."
+          READY=false
+          for attempt in $(seq 1 12); do
+            STATUS=$(curl -s --max-time 15 -o /tmp/ready.json -w "%{http_code}" "${CANARY_URL}/health/ready") || STATUS="000"
+            echo "Attempt ${attempt}: HTTP ${STATUS}"
+            if [ "${STATUS}" = "200" ]; then
+              READY=true
+              break
+            fi
+            sleep 5
+          done
 
-          **Environment:** ${{ github.event.inputs.environment || 'production' }}
-          **Timestamp:** $(date -u +%Y-%m-%d\ %H:%M:%S\ UTC)
+          cat /tmp/ready.json || true
+          echo ""
+          if [ "${READY}" != "true" ]; then
+            echo "❌ Canary revision failed readiness check; production traffic untouched (0% sent to canary)."
+            exit 1
+          fi
 
-          ## Deployment Details
-
-          | Item | Value |
-          |------|-------|
-          | Service Name | ${{ env.SERVICE_NAME }} |
-          | Region | ${{ env.REGION }} |
-          | Image | ${{ env.IMAGE_TAG }} |
-          | Service URL | ${{ steps.get-url.outputs.service_url }} |
-
-          ## Endpoints
-
-          - **API Docs:** ${{ steps.get-url.outputs.service_url }}/docs
-          - **Health Check:** ${{ steps.get-url.outputs.service_url }}/health
-          - **Predict:** ${{ steps.get-url.outputs.service_url }}/predict
-
-          ## Test the API
-
-          \`\`\`bash
-          # Health check
-          curl ${{ steps.get-url.outputs.service_url }}/health
-
-          # Make a prediction
-          curl -X POST "${{ steps.get-url.outputs.service_url }}/predict" \\
-            -H "Content-Type: application/json" \\
+          echo "Running /predict smoke test against canary..."
+          PRED_STATUS=$(curl -s --max-time 15 -o /tmp/predict.json -w "%{http_code}" \
+            -X POST "${CANARY_URL}/predict" \
+            -H "Content-Type: application/json" \
             -d '{
               "features": {
                 "area": 85.5,
@@ -158,11 +158,63 @@ jobs:
                 "furnished": "no",
                 "garage": "no",
                 "storage": "yes",
-                "garden": "50 m²"
+                "garden": "Present (50 m2)"
               }
-            }'
-          \`\`\`
+            }') || PRED_STATUS="000"
+          cat /tmp/predict.json || true
+          echo ""
+          if [ "${PRED_STATUS}" != "200" ]; then
+            echo "❌ Canary /predict smoke test returned HTTP ${PRED_STATUS}; aborting promotion."
+            exit 1
+          fi
+          jq -e '.predicted_rent | type == "number"' /tmp/predict.json >/dev/null
+          echo "✅ Canary smoke tests passed!"
 
-          ---
-          ✅ Deployment completed successfully!
+      - name: Tag verified image as latest
+        run: |
+          docker tag "${IMAGE_TAG}" "${IMAGE_LATEST}"
+          docker push "${IMAGE_LATEST}"
+
+      - name: Shift traffic to verified canary revision
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          AUTO_PROMOTE: ${{ github.event.inputs.auto_promote || 'true' }}
+          CANARY_PCT: ${{ github.event.inputs.canary_percent || '10' }}
+          CANARY_REV: ${{ steps.deploy_canary.outputs.canary_revision }}
+        run: |
+          if [ "${EVENT_NAME}" = "push" ] || [ "${AUTO_PROMOTE}" = "true" ]; then
+            TARGET_PCT=100
+          else
+            TARGET_PCT="${CANARY_PCT}"
+          fi
+
+          if [ "${TARGET_PCT}" -eq 0 ]; then
+            echo "Keeping ${CANARY_REV} at 0% traffic (accessible via canary tag only)."
+          else
+            echo "Routing ${TARGET_PCT}% of production traffic to ${CANARY_REV}..."
+            gcloud run services update-traffic "${SERVICE_NAME}" \
+              --region "${REGION}" \
+              --to-revisions "${CANARY_REV}=${TARGET_PCT}"
+          fi
+
+      - name: Publish deployment summary
+        env:
+          CANARY_URL: ${{ steps.deploy_canary.outputs.canary_url }}
+          CANARY_REV: ${{ steps.deploy_canary.outputs.canary_revision }}
+        run: |
+          SERVICE_URL=$(gcloud run services describe "${SERVICE_NAME}" \
+            --region "${REGION}" \
+            --format 'value(status.url)')
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          # 🚀 Cloud Run Canary Deployment
+
+          | Field | Value |
+          |---|---|
+          | Service | \`${SERVICE_NAME}\` |
+          | Region | \`${REGION}\` |
+          | Image | \`${IMAGE_TAG}\` |
+          | Canary Revision | \`${CANARY_REV}\` |
+          | Canary URL | ${CANARY_URL} |
+          | Production URL | ${SERVICE_URL} |
+          | Auth | Workload Identity Federation (keyless OIDC, \`refs/heads/main\`) |
           EOF

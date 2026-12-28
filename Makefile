@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test test-cov serve-rental train-rental docker-rental
+.PHONY: help sync lint format test test-cov serve-rental train-rental docker-rental tf-fmt tf-validate
 
 help:
 	@echo "shipping-ai-gcp monorepo targets:"
@@ -10,6 +10,8 @@ help:
 	@echo "  make serve-rental  Run rental_tabular FastAPI server locally"
 	@echo "  make train-rental  Run rental_tabular training orchestrator"
 	@echo "  make docker-rental Build lean serving image for rental_tabular"
+	@echo "  make tf-fmt        Check Terraform formatting across infra/terraform"
+	@echo "  make tf-validate   Init (no backend) and validate Terraform stacks"
 
 sync:
 	uv sync --all-extras
@@ -41,3 +43,12 @@ train-rental:
 
 docker-rental:
 	docker build -f workloads/rental_tabular/Dockerfile -t rental-prediction-api:local .
+
+tf-fmt:
+	terraform fmt -check -recursive infra/terraform
+
+tf-validate:
+	@for stack in infra/terraform/stacks/01-foundation infra/terraform/stacks/02-rental-tabular; do \
+		echo "=== Validating $$stack ==="; \
+		(cd "$$stack" && terraform init -backend=false -input=false && terraform validate) || exit 1; \
+	done

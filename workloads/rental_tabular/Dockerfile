@@ -1,4 +1,4 @@
-# Multi-stage serving build for workloads/rental_tabular
+# Multi-stage lean serving build for workloads/rental_tabular (zero baked model artifacts)
 # Build from repository root:
 #   docker build -f workloads/rental_tabular/Dockerfile -t rental-prediction-api .
 
@@ -32,9 +32,6 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY libs/platform_common/src/ /app/libs/platform_common/src/
 COPY workloads/rental_tabular/src/ /app/workloads/rental_tabular/src/
-# Temporary until PR 2 decouples artifacts via GCS / Vertex AI Model Registry
-COPY workloads/rental_tabular/registry/ /app/registry/
-COPY workloads/rental_tabular/models/ /app/models/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
@@ -47,7 +44,7 @@ USER apiuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import requests; r = requests.get('http://localhost:8000/health', timeout=5); r.raise_for_status()"
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD python -c "import requests; r = requests.get('http://localhost:8000/health/ready', timeout=5); r.raise_for_status()"
 
 CMD ["uvicorn", "rental_prediction.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

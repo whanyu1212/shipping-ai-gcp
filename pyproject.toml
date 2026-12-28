@@ -3,7 +3,7 @@ name = "shipping-ai-gcp"
 version = "0.2.0"
 description = "Production ML & LLM engineering monorepo on Google Cloud Platform"
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.12,<4.0"
 dependencies = [
     "platform-common",
     "rental-prediction[all]",

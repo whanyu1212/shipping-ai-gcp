@@ -181,3 +181,18 @@ artifacts/
 # Model registry (individual model files - too large for git)
 models/*/
 !models/.gitkeep
+
+# Terraform local state, plugins, plans & secret vars
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+*.tfvars
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+override.tf
+override.tf.json

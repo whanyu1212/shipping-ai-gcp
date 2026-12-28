@@ -31,7 +31,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install workspace dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
 
       - name: Run Ruff lint
         run: uv run ruff check libs workloads
@@ -41,21 +41,17 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.10", "3.12"]
-
     steps:
       - uses: actions/checkout@v4
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
 
       - name: Install workspace dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
 
       - name: Run pytest suite
         run: uv run pytest -v --cov=platform_common --cov=rental_prediction --cov-report=term-missing
@@ -64,6 +60,7 @@ jobs:
         run: |
           uv run --no-dev --package rental-prediction --extra serving python -c "
           from rental_prediction.api.main import app
+          from rental_prediction.utils.model_registry import GCSModelRegistry, build_model_registry
           from platform_common.logging import configure_logging
           print('✅ Serving-only import check passed:', app.title)
           "

@@ -1,0 +1,105 @@
+name: Infra - Terraform Validate & Plan
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/terraform/**'
+      - '.github/workflows/infra-terraform.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'infra/terraform/**'
+      - '.github/workflows/infra-terraform.yml'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  validate:
+    name: Format & Validate (${{ matrix.stack }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - 01-foundation
+          - 02-rental-tabular
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.3'
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Initialize stack (backend disabled)
+        working-directory: infra/terraform/stacks/${{ matrix.stack }}
+        run: terraform init -backend=false -input=false
+
+      - name: Validate stack configuration
+        working-directory: infra/terraform/stacks/${{ matrix.stack }}
+        run: terraform validate
+
+  plan:
+    name: Plan (${{ matrix.stack }})
+    needs: validate
+    # Runs read-only plans on PRs once WIF, the read-only planner SA, and tfstate bucket vars are configured
+    if: >-
+      github.event_name == 'pull_request' &&
+      vars.GCP_WIF_PROVIDER != '' &&
+      vars.GCP_TF_PLANNER_SA != '' &&
+      vars.GCP_TFSTATE_BUCKET != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - 01-foundation
+          - 02-rental-tabular
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via WIF (read-only planner SA)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TF_PLANNER_SA }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.3'
+
+      - name: Terraform Init & Read-Only Plan
+        id: plan
+        working-directory: infra/terraform/stacks/${{ matrix.stack }}
+        env:
+          TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID || 'fleet-anagram-244304' }}
+          TF_VAR_region: ${{ vars.GCP_REGION || 'us-central1' }}
+          TF_VAR_tfstate_bucket: ${{ vars.GCP_TFSTATE_BUCKET }}
+          TF_VAR_billing_account_id: ${{ vars.GCP_BILLING_ACCOUNT_ID || '' }}
+        run: |
+          terraform init \
+            -input=false \
+            -backend-config="bucket=${TF_VAR_tfstate_bucket}" \
+            -backend-config="prefix=terraform/state/${{ matrix.stack }}"
+          # -lock=false ensures the PR planner SA never needs write access to the tfstate bucket
+          terraform plan -input=false -lock=false -no-color | tee plan.txt
+
+      - name: Write Plan Summary
+        if: always()
+        working-directory: infra/terraform/stacks/${{ matrix.stack }}
+        run: |
+          {
+            echo "## Terraform Plan: \`${{ matrix.stack }}\`"
+            echo '```hcl'
+            tail -n 120 plan.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
