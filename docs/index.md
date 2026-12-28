@@ -35,6 +35,7 @@ flowchart LR
 ## Navigation
 
 - [6-PR Build & Certification Roadmap](./roadmap.md)
+- [GCP ML Engineer & Cloud Architect Tech Stack](./cert-notes/gcp-mle-sa-tech-stack.md)
 - [Terraform Operations Guide](./terraform-operations.md)
 - [ADR 0001: Monorepo Architecture & Dependency Isolation](./adr/0001-monorepo-architecture.md)
 - [ADR 0002: Keyless WIF, Decoupled GCS Artifacts & Canary Cloud Run Serving](./adr/0002-wif-gcs-and-canary-serving.md)
